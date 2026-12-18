@@ -608,3 +608,12 @@ This repo participates in the **Stellar Wave Program** on [Drips](https://drips.
 
 <!-- handsoff-issue-424 -->
 - #424: Expose a bounded status-only batch read
+
+<!-- handsoff-issue-428 -->
+- #428: Support two-step handoff of beneficiary addresses
+
+<!-- handsoff-issue-429 -->
+- #429: Provide an incremental owner top-up for multiple tokens
+
+<!-- handsoff-issue-431 -->
+- #431: Let owners acknowledge a new beneficiary schedule before it becomes effective

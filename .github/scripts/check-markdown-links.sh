@@ -88,13 +88,58 @@ slugify() {
   printf '%s' "$text"
 }
 
+# Strip fenced code blocks (``` or ~~~) from a Markdown file so that
+# example headings, HTML anchors, and links inside code samples are ignored.
+strip_fenced_blocks() {
+  local file="$1"
+  awk '
+    BEGIN { in_fence = 0; fence_char = ""; fence_len = 0 }
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      if (!in_fence) {
+        if (match(line, /^ ? ? ?(````*|~~~~*)/)) {
+          fence = substr(line, RSTART, RLENGTH)
+          sub(/^ +/, "", fence)
+          fc = substr(fence, 1, 1)
+          fl = length(fence)
+          rest = substr(line, RSTART + RLENGTH)
+          # Backtick info strings cannot contain backticks in CommonMark.
+          if (fc == "`" && index(rest, "`") > 0) {
+            print $0
+            next
+          }
+          in_fence = 1
+          fence_char = fc
+          fence_len = fl
+          next
+        }
+        print $0
+      } else {
+        if (match(line, /^ ? ? ?(````*|~~~~*)[ \t]*$/)) {
+          fence = substr(line, RSTART, RLENGTH)
+          sub(/^ +/, "", fence)
+          sub(/[ \t]+$/, "", fence)
+          if (substr(fence, 1, 1) == fence_char && length(fence) >= fence_len) {
+            in_fence = 0
+            fence_char = ""
+            fence_len = 0
+          }
+        }
+      }
+    }
+  ' "$file"
+}
+
 # Build the set of valid anchors for a Markdown file, one per line.
 # Accounts for duplicate headings by appending -1, -2, etc.
 # Also recognizes explicit HTML anchors: <a name="..."> and id="...".
 collect_anchors() {
   local file="$1"
   local -A seen=()
-  local line heading slug count
+  local line heading slug count stripped
+
+  stripped=$(strip_fenced_blocks "$file")
 
   # Heading anchors.
   while IFS= read -r line; do
@@ -113,12 +158,12 @@ collect_anchors() {
         printf '%s\n' "$slug"
       fi
     fi
-  done < "$file"
+  done <<< "$stripped"
 
   # Explicit HTML anchors: <a name="..."> and id="...".
-  grep -oE '<a[[:space:]]+name="[^"]+"' "$file" 2>/dev/null \
+  grep -oE '<a[[:space:]]+name="[^"]+"' <<< "$stripped" 2>/dev/null \
     | sed -E 's/.*name="([^"]+)"/\1/' || true
-  grep -oE 'id="[^"]+"' "$file" 2>/dev/null \
+  grep -oE 'id="[^"]+"' <<< "$stripped" 2>/dev/null \
     | sed -E 's/id="([^"]+)"/\1/' || true
 }
 
@@ -139,12 +184,14 @@ is_exempt() {
 # definitions [id]: target. Skips images and bare autolinks.
 extract_links() {
   local file="$1"
+  local stripped
+  stripped=$(strip_fenced_blocks "$file")
   # Inline links: [text](target) — capture the target inside parentheses.
   # Use grep -oE to find all occurrences.
-  grep -oE '\]\([^)]+\)' "$file" 2>/dev/null \
+  grep -oE '\]\([^)]+\)' <<< "$stripped" 2>/dev/null \
     | sed -E 's/^\]\(//; s/\)$//' || true
   # Reference-style definitions: [id]: target
-  grep -oE '^[[:space:]]*\[[^]]+\]:[[:space:]]+[^[:space:]]+' "$file" 2>/dev/null \
+  grep -oE '^[[:space:]]*\[[^]]+\]:[[:space:]]+[^[:space:]]+' <<< "$stripped" 2>/dev/null \
     | sed -E 's/^[[:space:]]*\[[^]]+\]:[[:space:]]+//' || true
 }
 
@@ -203,9 +250,10 @@ check_file() {
     if [[ -n "$fragment" ]]; then
       # Only check anchors in Markdown files.
       if [[ "$resolved" == *.md ]]; then
-        local decoded_fragment
+        local decoded_fragment anchors
         decoded_fragment=$(url_decode "$fragment")
-        if ! collect_anchors "$resolved" | grep -qxF "$decoded_fragment"; then
+        anchors=$(collect_anchors "$resolved")
+        if ! grep -qxF "$decoded_fragment" <<< "$anchors"; then
           if is_exempt "$target"; then
             continue
           fi
@@ -346,6 +394,47 @@ EOF
 EOF
   if ! check_file "$tmp/cross.md" >/dev/null 2>&1; then
     printf 'SELF-TEST FAIL: cross-file fragment not resolved\n' >&2
+    failures=$(( failures + 1 ))
+  fi
+
+  # Fixture 7: fenced code blocks containing headings and broken example links
+  # must be ignored so only rendered document links affect results.
+  cat > "$tmp/fenced-ignore.md" <<'EOF'
+# Real Title
+
+[valid](#real-title)
+
+```markdown
+# Fenced Heading
+
+[broken example](./does-not-exist.md)
+[broken anchor](#missing-fenced-anchor)
+```
+
+~~~markdown
+## Tilde Fenced Heading
+
+[another broken](./also-missing.md)
+~~~
+EOF
+  if ! check_file "$tmp/fenced-ignore.md" >/dev/null 2>&1; then
+    printf 'SELF-TEST FAIL: fenced code example links were not ignored\n' >&2
+    failures=$(( failures + 1 ))
+  fi
+
+  # Fixture 8: a heading inside a fenced code block must not satisfy a real
+  # rendered fragment link.
+  cat > "$tmp/fenced-heading-link.md" <<'EOF'
+# Real Title
+
+[should fail](#fenced-only-heading)
+
+```markdown
+## Fenced Only Heading
+```
+EOF
+  if check_file "$tmp/fenced-heading-link.md" >/dev/null 2>&1; then
+    printf 'SELF-TEST FAIL: fenced heading satisfied a rendered fragment link\n' >&2
     failures=$(( failures + 1 ))
   fi
 

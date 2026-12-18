@@ -608,3 +608,6 @@ This repo participates in the **Stellar Wave Program** on [Drips](https://drips.
 
 <!-- handsoff-issue-424 -->
 - #424: Expose a bounded status-only batch read
+
+<!-- handsoff-issue-467 -->
+- #467: Provide a read-only audit of owner status indices

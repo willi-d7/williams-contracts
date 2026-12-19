@@ -661,15 +661,16 @@ fn test_final_events_snapshot() {
     let claimant = Address::generate(&env);
     let claim_amount = 1_000_000_i128;
     env.as_contract(&contract_id, || {
-        events::hashed_claimed(&env, will_id, &claimant, claim_amount);
+        events::hashed_claimed(&env, will_id, &token, &claimant, claim_amount);
     });
 
     let event_data = find_event_by_topic(&env, symbol_short!("hclaim"), Some(will_id))
         .expect("hashed_claimed event not found");
     let data = ev::data_vec(&event_data).expect("hclaim data is a tuple");
-    assert_eq!(data.len(), 2);
-    assert_eq!(ev::address_from(&data[0], &env), Some(claimant.clone()));
-    assert_eq!(ev::i128_from(&data[1]), Some(claim_amount));
+    assert_eq!(data.len(), 3);
+    assert_eq!(ev::address_from(&data[0], &env), Some(token.clone()));
+    assert_eq!(ev::address_from(&data[1], &env), Some(claimant.clone()));
+    assert_eq!(ev::i128_from(&data[2]), Some(claim_amount));
 }
 
 /// Integration test that verifies event ordering when multiple events are emitted

@@ -711,6 +711,35 @@ pub struct WillHistoryBounds {
     pub archived: bool,
 }
 
+/// Utilization of a single discovery index (`OwnerWills` or `BeneficiaryWills`),
+/// reporting how many slots are currently used and how many remain before
+/// [`storage::MAX_WILLS_PER_INDEX`](crate::storage::MAX_WILLS_PER_INDEX) is reached (#471).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IndexUtilization {
+    /// Number of will IDs currently stored in the index.
+    pub used: u32,
+    /// Number of remaining slots before the index reaches capacity (`capacity - used`, saturating at 0).
+    pub available: u32,
+    /// Maximum number of will IDs permitted in the index (`MAX_WILLS_PER_INDEX`).
+    pub capacity: u32,
+}
+
+/// Compact projection of a [`WillStatusTransition`] containing only the
+/// sequence number and status transition fields, omitting `will_id`,
+/// `actor`, `action`, and `timestamp` to bound read bandwidth for
+/// status-chart consumers (#472).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WillStatusTransitionHeader {
+    /// Monotonically increasing sequence number of the transition.
+    pub seq: u64,
+    /// The status before the transition.
+    pub from_status: WillStatus,
+    /// The status after the transition.
+    pub to_status: WillStatus,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

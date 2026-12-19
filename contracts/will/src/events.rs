@@ -410,11 +410,11 @@ pub fn will_split(env: &Env, original_id: u64, new_id: u64, owner: &Address, spl
 }
 
 /// Published when a hashed-beneficiary reveals their pre-image and claims
-/// their share (issue #46).
-pub fn hashed_claimed(env: &Env, will_id: u64, claimant: &Address, amount: i128) {
+/// their share of a specific token (issue #46, #473).
+pub fn hashed_claimed(env: &Env, will_id: u64, token: &Address, claimant: &Address, amount: i128) {
     env.events().publish(
         (symbol_short!("hclaim"), will_id),
-        (claimant.clone(), amount),
+        (token.clone(), claimant.clone(), amount),
     );
 }
 

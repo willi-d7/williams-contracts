@@ -428,6 +428,8 @@ mod issue_57_58_59_60_test;
 mod migrate_will_test;
 #[cfg(test)]
 mod issue_110_test;
+#[cfg(test)]
+mod issues_460_461_462_463_test;
 
 #[cfg(test)]
 mod issue_101_test;
@@ -534,7 +536,7 @@ pub use storage::GuardianVoteRecord;
 pub use types::{
     Allocation, Beneficiary, FailedPayoutRequest, Guardian, GuardianConsent, GuardianSpec,
     GuardianVoteReason, HashedBeneficiary, OwnerStats, ProtocolStats, ProtocolStatsAudit,
-    TokenLockedBalance, Will, WillPage, WillStatus, WillStatusTransition,
+    ProtocolStatsChunk, TokenLockedBalance, Will, WillPage, WillStatus, WillStatusTransition,
 };
 
 /// Semantic version of the contract logic, encoded as
@@ -3449,6 +3451,20 @@ impl WillContract {
         storage::recompute_protocol_stats_chunk(&env, start_id, batch_size)
     }
 
+    /// Recomputes a bounded chunk of protocol statistics with an explicit
+    /// snapshot boundary (`last_id`) and mutation epoch (`stats_epoch`) (#462).
+    ///
+    /// Clients paginating across multiple chunks can compare `(last_id, stats_epoch)`
+    /// against the first chunk to detect intervening will creations, updates, or
+    /// archivals.
+    pub fn recompute_protocol_stats_chunk_snapshot(
+        env: Env,
+        start_id: u64,
+        batch_size: u32,
+    ) -> Result<ProtocolStatsChunk, WillError> {
+        storage::recompute_protocol_stats_chunk_snapshot(&env, start_id, batch_size)
+    }
+
     /// Returns the list of will ids currently in `Triggered` status.
     /// Returns a page of the will ids currently in `Triggered` status.
     ///
@@ -3481,6 +3497,16 @@ impl WillContract {
     /// for the full bounding strategy.
     pub fn get_triggered_wills(env: Env, cursor: Option<u64>, limit: u32) -> Vec<u64> {
         storage::get_triggered_wills_page(&env, cursor, limit)
+    }
+
+    /// Resolves the canonical portfolio discovery address for `owner` (#461).
+    ///
+    /// Returns `owner` unchanged when no portfolio migration alias is
+    /// recorded, or follows the recorded `OwnerDiscoveryAlias` chain to the
+    /// current destination address so new clients can query the active
+    /// portfolio without replaying historical migration events.
+    pub fn get_discovery_owner(env: Env, owner: Address) -> Address {
+        storage::discovery_owner(&env, &owner)
     }
 
     /// Returns a page of wills owned by `owner`.

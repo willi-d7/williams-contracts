@@ -230,6 +230,28 @@ pub struct ProtocolStatsAudit {
     pub consistent: bool,
 }
 
+/// Result of a paginated statistics scan with an explicit snapshot boundary
+/// and mutation epoch (#462).
+///
+/// Clients scanning across multiple chunks compare `(last_id, stats_epoch)`
+/// from each chunk against the first chunk's values: any difference indicates
+/// that a will was created, modified, or archived between reads and the scan
+/// must be restarted to avoid torn totals.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtocolStatsChunk {
+    /// Live will counts and balance totals accumulated within the scanned range.
+    pub stats: ProtocolStats,
+    /// Next will ID to query in subsequent chunks.
+    pub next_id: u64,
+    /// True once the scan has reached `last_id`.
+    pub is_complete: bool,
+    /// Highest allocated will ID (`NextWillId`) observed when this chunk ran.
+    pub last_id: u64,
+    /// Monotonic mutation epoch incremented whenever any will is saved or archived.
+    pub stats_epoch: u64,
+}
+
 /// Aggregate statistics for the wills owned by a single address (issue #447).
 ///
 /// Returned by `get_owner_stats` so clients can show ownership totals

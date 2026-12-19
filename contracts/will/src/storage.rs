@@ -12,8 +12,8 @@ use soroban_sdk::{contracttype, panic_with_error, Address, Env, Map, Val, Vec};
 use crate::errors::WillError;
 use crate::migration;
 use crate::types::{
-    Beneficiary, GuardianVoteReason, ProtocolStats, TokenLockedBalance, Will, WillStatus,
-    WillStatusTransition,
+    Beneficiary, GuardianVoteReason, ProtocolStats, ProtocolStatsChunk, TokenLockedBalance, Will,
+    WillStatus, WillStatusTransition,
 };
 
 /// Number of ledgers in one calendar day, assuming a **5-second average ledger
@@ -96,6 +96,8 @@ pub(crate) enum DataKey {
     ProtocolTokens,
     /// Discrete total locked amount for a single token across the protocol.
     TotalLocked(Address),
+    /// Monotonic mutation epoch incremented whenever a will is saved or archived (#462).
+    StatsEpoch,
     /// Full state of a will, keyed by its id.
     Will(u64),
     /// List of will ids owned by an address.
@@ -548,10 +550,7 @@ pub const MAX_STATS_CHUNK_SIZE: u32 = 20;
 /// panics with `UnsupportedSchemaVersion` instead of being silently skipped
 /// or converted into a bogus "not found".
 fn decode_will_entry(env: &Env, id: u64) -> Option<Will> {
-    let raw: Option<Val> = env
-        .storage()
-        .persistent()
-        .get(&DataKey::Will(id));
+    let raw: Option<Val> = env.storage().persistent().get(&DataKey::Will(id));
     match raw {
         None => None,
         Some(raw) => match migration::decode_will(env, &raw) {
@@ -590,26 +589,47 @@ fn decode_will_entry(env: &Env, id: u64) -> Option<Will> {
 /// will exceed the transaction footprint budget once `last_id` exceeds a few dozen wills.
 /// For on-chain execution, callers must use chunked execution with a bounded `batch_size`
 /// (at most [`MAX_STATS_CHUNK_SIZE`]).
-pub fn recompute_protocol_stats_chunk(
+/// Returns the current statistics mutation epoch (#462).
+pub fn get_stats_epoch(env: &Env) -> u64 {
+    env.storage()
+        .instance()
+        .get(&DataKey::StatsEpoch)
+        .unwrap_or(0)
+}
+
+/// Increments the statistics mutation epoch so paginated stats scans can
+/// detect intervening will creations, updates, or archivals (#462).
+fn bump_stats_epoch(env: &Env) {
+    let next = get_stats_epoch(env).wrapping_add(1);
+    env.storage().instance().set(&DataKey::StatsEpoch, &next);
+}
+
+/// Recomputes protocol statistics across a bounded range of will IDs and
+/// returns the snapshot boundary `(last_id, stats_epoch)` alongside the chunk
+/// cursor (#462).
+pub fn recompute_protocol_stats_chunk_snapshot(
     env: &Env,
     start_id: u64,
     batch_size: u32,
-) -> Result<(ProtocolStats, u64, bool), WillError> {
+) -> Result<ProtocolStatsChunk, WillError> {
     let last_id: u64 = env
         .storage()
         .instance()
         .get(&DataKey::NextWillId)
         .unwrap_or(0);
+    let stats_epoch = get_stats_epoch(env);
 
     if start_id > last_id || batch_size == 0 {
-        return Ok((
-            ProtocolStats {
+        return Ok(ProtocolStatsChunk {
+            stats: ProtocolStats {
                 active_will_count: 0,
                 total_locked_by_token: Vec::new(env),
             },
-            start_id,
-            true,
-        ));
+            next_id: start_id,
+            is_complete: true,
+            last_id,
+            stats_epoch,
+        });
     }
 
     // Subtraction-first: `batch_size >= 1`, so `batch_size - 1` cannot
@@ -655,14 +675,25 @@ pub fn recompute_protocol_stats_chunk(
         None => (end_id, true),
     };
 
-    Ok((
-        ProtocolStats {
+    Ok(ProtocolStatsChunk {
+        stats: ProtocolStats {
             active_will_count,
             total_locked_by_token,
         },
         next_id,
         is_complete,
-    ))
+        last_id,
+        stats_epoch,
+    })
+}
+
+pub fn recompute_protocol_stats_chunk(
+    env: &Env,
+    start_id: u64,
+    batch_size: u32,
+) -> Result<(ProtocolStats, u64, bool), WillError> {
+    let chunk = recompute_protocol_stats_chunk_snapshot(env, start_id, batch_size)?;
+    Ok((chunk.stats, chunk.next_id, chunk.is_complete))
 }
 
 /// Recomputes protocol statistics from scratch by walking every will id ever
@@ -831,6 +862,7 @@ pub fn save_will(env: &Env, will: &Will) {
         }
     }
     env.storage().persistent().set(&key, will);
+    bump_stats_epoch(env);
     if !matches!(will.status, WillStatus::Released | WillStatus::Cancelled) {
         env.storage()
             .persistent()
@@ -1084,22 +1116,33 @@ fn assert_single_index_capacity(env: &Env, key: &DataKey) {
     }
 }
 
-/// Follows the portfolio-migration discovery aliases for `owner` (#207).
+/// Maximum number of portfolio-migration discovery aliases followed by
+/// [`discovery_owner`] (#460). Sized well above typical migration chains
+/// while still bounding storage reads, with cycle detection preventing loops.
+pub const MAX_DISCOVERY_ALIAS_HOPS: u32 = 32;
+
+/// Follows the portfolio-migration discovery aliases for `owner` (#207, #460).
 ///
 /// `migrate_owner_portfolio` moves the index entries to a new discovery
 /// address but deliberately leaves `Will.owner` unchanged (it remains the
 /// authorization/refund owner). Lifecycle writes therefore still arrive with
 /// the original owner, and must be redirected here so the destination
-/// portfolio stays coherent. The hop limit bounds the work and stops cycles.
+/// portfolio stays coherent. The hop limit bounds the work and explicit
+/// cycle tracking stops alias loops.
 pub fn discovery_owner(env: &Env, owner: &Address) -> Address {
     let mut current = owner.clone();
-    for _ in 0..8 {
+    let mut visited = Vec::new(env);
+    visited.push_back(current.clone());
+    for _ in 0..MAX_DISCOVERY_ALIAS_HOPS {
         let next: Option<Address> = env
             .storage()
             .persistent()
             .get(&DataKey::OwnerDiscoveryAlias(current.clone()));
         match next {
-            Some(next) if next != current => current = next,
+            Some(next) if next != current && !visited.contains(&next) => {
+                visited.push_back(next.clone());
+                current = next;
+            }
             _ => break,
         }
     }
@@ -1888,7 +1931,10 @@ fn next_history_seq(env: &Env, will_id: u64) -> u64 {
     } else {
         stored
     };
-    let next = floor.saturating_add(1);
+    let next = match floor.checked_add(1) {
+        Some(n) => n,
+        None => panic_with_error!(env, WillError::ArithmeticOverflow),
+    };
     env.storage().persistent().set(&key, &next);
     env.storage()
         .persistent()
@@ -2124,6 +2170,7 @@ pub fn archive_will(env: &Env, will: &Will) {
     // Remove from active storage
     let active_key = DataKey::Will(will.id);
     env.storage().persistent().remove(&active_key);
+    bump_stats_epoch(env);
 
     // Remove from owner index, reusing the shared helper so the TTL is bumped
     // consistently with every other removal path (fixes #332).

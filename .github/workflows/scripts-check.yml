@@ -64,7 +64,7 @@ jobs:
       contents: read
       issues: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validate issue-template labels
         env:
           GH_TOKEN: ${{ github.token }}
@@ -75,7 +75,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4.1.1
+      - uses: actions/checkout@v7
 
       # Issue #255 / #373: discover every shell script under both scripts/ and
       # .github/scripts/ recursively and deterministically so new guards and
@@ -166,7 +166,7 @@ jobs:
   changelog-version-check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Self-test changelog version comparison
         run: |
@@ -217,7 +217,7 @@ jobs:
       # Issue #374: pinned SHA-256 of actionlint_1.7.7_linux_amd64.tar.gz.
       ACTIONLINT_SHA256: 8d3d4e3f0e0b0e5e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install pinned actionlint
         run: |

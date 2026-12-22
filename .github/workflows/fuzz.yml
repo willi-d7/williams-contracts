@@ -199,7 +199,7 @@ jobs:
 
       - name: Upload crash artifacts for target
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-crash-${{ matrix.target }}-${{ github.run_id }}
           path: |
@@ -209,7 +209,7 @@ jobs:
 
       - name: Upload fuzz results for target
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-results-${{ matrix.target }}-${{ github.run_id }}
           path: |

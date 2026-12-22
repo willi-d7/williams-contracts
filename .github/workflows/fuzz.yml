@@ -151,7 +151,7 @@ jobs:
         uses: dtolnay/rust-toolchain@nightly
 
       - name: Cache Cargo registry
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -166,7 +166,7 @@ jobs:
 
       - name: Restore fuzz corpus for target
         id: corpus-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.FUZZ_CORPUS_DIR }}/${{ matrix.target }}
           key: ${{ runner.os }}-fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
@@ -192,7 +192,7 @@ jobs:
 
       - name: Save fuzz corpus for target
         if: success()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ env.FUZZ_CORPUS_DIR }}/${{ matrix.target }}
           key: ${{ runner.os }}-fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
